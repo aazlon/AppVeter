@@ -173,8 +173,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnConfirmNo = document.getElementById('btnConfirmNo');
     const btnConfirmYes = document.getElementById('btnConfirmYes');
 
-    const { isCliente, isRecepcionista, isVeterinario } = getRoleFlags(userData);
-    if (btnDeleteAccount && (isCliente || isRecepcionista || isVeterinario)) {
+    const { isAdmin, isCliente, isRecepcionista, isVeterinario } = getRoleFlags(userData);
+    if (btnDeleteAccount && !isAdmin && (isCliente || isRecepcionista || isVeterinario)) {
         btnDeleteAccount.hidden = false;
     }
 

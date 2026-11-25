@@ -110,7 +110,7 @@ export function renderNavbar() {
     const activeId = getActiveId();
     const fullName = escapeHtml(user.name || user.nombre || user.username || 'Usuario');
     const avatarSrc = escapeAttr(safeUrl(user.image || user.foto, '../assets/cliente.jpg'));
-    const showBell = isCliente || isRecepcionista;
+    const showBell = !isAdmin && (isCliente || isRecepcionista);
 
     const html = `
     <nav class="navbar" id="main-navbar">
