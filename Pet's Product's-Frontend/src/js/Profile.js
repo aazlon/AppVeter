@@ -30,6 +30,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const cedulaInput = document.getElementById('cedula');
     const phoneInput = document.getElementById('phone');
 
+    const PHONE_MIN = 10;
+    const PHONE_MAX = 11;
+
+    phoneInput.addEventListener('input', () => {
+        const clean = phoneInput.value.replace(/[^0-9]/g, '').slice(0, PHONE_MAX);
+        if (clean !== phoneInput.value) phoneInput.value = clean;
+    });
+
     async function loadProfile() {
         try {
             const response = await apiFetch(`/users/${userData.id}`);
@@ -105,6 +113,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!numbersRegex.test(phone)) {
             showError('El teléfono solo puede contener números.');
+            return;
+        }
+
+        if (phone.length < PHONE_MIN || phone.length > PHONE_MAX) {
+            showError(`El teléfono debe tener entre ${PHONE_MIN} y ${PHONE_MAX} dígitos.`);
             return;
         }
 

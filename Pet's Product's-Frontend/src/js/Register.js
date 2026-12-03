@@ -14,6 +14,30 @@ document.addEventListener('DOMContentLoaded', () => {
     const errorMessage = document.getElementById('errorMessage');
     const btnSubmit = document.getElementById('btnSubmit');
 
+    const CEDULA_MIN = 6;
+    const CEDULA_MAX = 9;
+    const PHONE_MIN = 10;
+    const PHONE_MAX = 11;
+
+    const restrictToLetters = (el) => {
+        el.addEventListener('input', () => {
+            const clean = el.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ\s]/g, '');
+            if (clean !== el.value) el.value = clean;
+        });
+    };
+
+    const restrictToDigits = (el, maxLength) => {
+        el.addEventListener('input', () => {
+            const clean = el.value.replace(/[^0-9]/g, '').slice(0, maxLength);
+            if (clean !== el.value) el.value = clean;
+        });
+    };
+
+    restrictToLetters(document.getElementById('name'));
+    restrictToLetters(document.getElementById('lastname'));
+    restrictToDigits(document.getElementById('cedula'), CEDULA_MAX);
+    restrictToDigits(document.getElementById('phone'), PHONE_MAX);
+
     const navbar = document.querySelector('.navbar');
     document.getElementById('main-navbar').style.padding = '1rem 5%';
 
@@ -120,9 +144,19 @@ document.addEventListener('DOMContentLoaded', () => {
             showError('La cédula solo puede contener números.');
             return;
         }
+
+        if (cedula.length < CEDULA_MIN || cedula.length > CEDULA_MAX) {
+            showFieldError('cedula', `La cédula debe tener entre ${CEDULA_MIN} y ${CEDULA_MAX} dígitos.`);
+            return;
+        }
         
         if (!numbersRegex.test(phone)) {
             showError('El teléfono solo puede contener números.');
+            return;
+        }
+
+        if (phone.length < PHONE_MIN || phone.length > PHONE_MAX) {
+            showFieldError('phone', `El teléfono debe tener entre ${PHONE_MIN} y ${PHONE_MAX} dígitos.`);
             return;
         }
 
