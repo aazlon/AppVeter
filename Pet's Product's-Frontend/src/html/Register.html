@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="../css/footer.css">
     <link rel="stylesheet" href="../css/Index.css">
     <link rel="stylesheet" href="../css/Register.css">
+    <link rel="stylesheet" href="../css/PasswordToggle.css">
     <link rel="stylesheet" href="../css/SuccessModal.css">
 
    
@@ -107,13 +108,21 @@
                     <div class="form-row">
                         <div class="form-group">
                             <i class="fas fa-lock input-icon"></i>
-                            <input type="password" id="password" name="password" placeholder="Contraseña" required>
+                            <input type="password" id="password" name="password" placeholder="Contraseña" required class="has-password-toggle">
+                            <button type="button" class="password-toggle" data-target="#password" aria-label="Mostrar contraseña" aria-pressed="false" title="Mostrar contraseña">
+                                <i class="fas fa-eye-slash" aria-hidden="true"></i>
+                            </button>
                         </div>
                         <div class="form-group">
                             <i class="fas fa-lock input-icon"></i>
                             <input type="password" id="confirmpassword" name="confirmpassword" autocomplete="new-password"
                                 placeholder="Confirmar Contraseña" required>
                         </div>
+                    </div>
+
+                    <div class="password-requirements" role="note">
+                        <i class="fas fa-circle-info" aria-hidden="true"></i>
+                        <p>La contraseña debe tener más de ocho caracteres y contar con letras mayúsculas y minúsculas.</p>
                     </div>
 
                     <div id="errorMessage" class="error-message"></div>

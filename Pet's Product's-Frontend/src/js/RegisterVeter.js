@@ -3,12 +3,14 @@ import { showSuccessModal } from './SuccessModal.js';
 import { getRoleFlags, requireAuth } from './Roles.js';
 import { renderLayout } from './Layout.js';
 import { apiFetch } from './api.js';
+import { initPasswordToggles } from './PasswordToggle.js';
 
 document.addEventListener('DOMContentLoaded', () => {
     const userData = requireAuth();
     if (!userData) return;
 
     renderLayout();
+    initPasswordToggles();
     const { isAdmin } = getRoleFlags(userData);
 
     if (!isAdmin) {

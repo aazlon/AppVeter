@@ -2,10 +2,12 @@ import { showSuccessModal } from './SuccessModal.js';
 import { renderFooter } from './Layout.js';
 import { apiFetch } from './api.js';
 import { initNavToggle } from './navToggle.js';
+import { initPasswordToggles } from './PasswordToggle.js';
 
 document.addEventListener('DOMContentLoaded', () => {
     renderFooter();
     initNavToggle();
+    initPasswordToggles();
     const form = document.getElementById('registerForm');
     const imageInput = document.getElementById('imageInput');
     const imagePreview = document.getElementById('imagePreview');

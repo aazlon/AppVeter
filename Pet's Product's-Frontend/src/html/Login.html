@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="../css/footer.css">
     <link rel="stylesheet" href="../css/Index.css">
     <link rel="stylesheet" href="../css/Login.css">
+    <link rel="stylesheet" href="../css/PasswordToggle.css">
 
     
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha512-iecdLmaskl7CVkqkXNQ/ZH/XLlvWZOJyj7Yy7tcenmpD1ypASozpmT/E0iPtmFIB46ZmdtAc9eNBvH0H/ZpiBw==" crossorigin="anonymous" referrerpolicy="no-referrer">
@@ -64,7 +65,10 @@
 
                     <div class="form-group">
                         <i class="fas fa-lock input-icon"></i>
-                        <input type="password" id="password" name="password" placeholder="Contraseña" autocomplete="current-password" required>
+                        <input type="password" id="password" name="password" placeholder="Contraseña" autocomplete="current-password" required class="has-password-toggle">
+                        <button type="button" class="password-toggle" data-target="#password" aria-label="Mostrar contraseña" aria-pressed="false" title="Mostrar contraseña">
+                            <i class="fas fa-eye-slash" aria-hidden="true"></i>
+                        </button>
                     </div>
 
                     <div class="forgot-password">

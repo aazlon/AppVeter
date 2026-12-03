@@ -184,6 +184,30 @@
     flex: 1;
 }
 
+/* Nota con las consideraciones para crear la contraseña */
+.password-requirements {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    margin: -0.25rem 0 1.25rem;
+    padding: 0.85rem 1rem;
+    border-left: 4px solid var(--primary-color);
+    border-radius: 8px;
+    background-color: var(--primary-light);
+    color: var(--primary-dark);
+    font-size: 0.875rem;
+    line-height: 1.45;
+}
+
+.password-requirements i {
+    margin-top: 0.15rem;
+    color: var(--primary-color);
+}
+
+.password-requirements p {
+    margin: 0;
+}
+
 .input-icon {
     position: absolute;
     left: 1rem;
