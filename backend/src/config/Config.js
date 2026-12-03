@@ -2,22 +2,28 @@ const mysql = require('mysql2');
 const fs = require('fs');
 const path = require('path');
 
-const pool = mysql.createPool({
+const dbName = process.env.DB_NAME || 'pets_products';
+
+const baseConnectionOptions = {
     host: process.env.DB_HOST || 'localhost',
     port: Number(process.env.DB_PORT) || 3306,
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'pets_products',
-    connectionLimit: Number(process.env.DB_POOL_LIMIT) || 50,
-    waitForConnections: true,
-    queueLimit: 200,
     connectTimeout: 60000,
-    enableKeepAlive: true,
-    keepAliveInitialDelay: 10000,
 
     ...(String(process.env.DB_SSL).toLowerCase() === 'true'
         ? { ssl: { rejectUnauthorized: process.env.DB_SSL_STRICT === 'true' } }
         : {})
+};
+
+const pool = mysql.createPool({
+    ...baseConnectionOptions,
+    database: dbName,
+    connectionLimit: Number(process.env.DB_POOL_LIMIT) || 50,
+    waitForConnections: true,
+    queueLimit: 200,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10000
 });
 
 pool.on('error', (err) => {
@@ -43,19 +49,52 @@ function queryAsync(connection, sql, params = []) {
     });
 }
 
+// Divide un script SQL en sentencias: quita comentarios y respeta los ';' que
+// estén dentro de cadenas o identificadores entre comillas.
 const splitStatements = (script) => {
-    return script
-        .split(/;\s*(?:\r?\n|$)/)
+    const cleaned = script
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .split(/\r?\n/)
+        .filter((line) => {
+            const t = line.trim();
+            return t.length > 0 && !t.startsWith('--') && !t.startsWith('#');
+        })
+        .join('\n');
 
-        .map((s) => s
-            .split(/\r?\n/)
-            .filter((line) => {
-                const t = line.trim();
-                return t.length > 0 && !t.startsWith('--') && !t.startsWith('#');
-            })
-            .join('\n')
-            .trim())
-        .filter((s) => s.length > 0);
+    const statements = [];
+    let current = '';
+    let quote = null;
+
+    for (let i = 0; i < cleaned.length; i++) {
+        const char = cleaned[i];
+
+        if (quote) {
+            current += char;
+            if (char === '\\' && quote !== '`') {
+                if (i + 1 < cleaned.length) current += cleaned[++i];
+                continue;
+            }
+            if (char === quote) quote = null;
+            continue;
+        }
+
+        if (char === "'" || char === '"' || char === '`') {
+            quote = char;
+            current += char;
+            continue;
+        }
+
+        if (char === ';') {
+            if (current.trim().length > 0) statements.push(current.trim());
+            current = '';
+            continue;
+        }
+
+        current += char;
+    }
+
+    if (current.trim().length > 0) statements.push(current.trim());
+    return statements;
 };
 
 const runScript = async (connection, script, ignoreCodes = []) => {
@@ -70,16 +109,99 @@ const runScript = async (connection, script, ignoreCodes = []) => {
     }
 };
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const RETRYABLE_DB_ERRORS = [
+    'ECONNREFUSED',
+    'ETIMEDOUT',
+    'EAI_AGAIN',
+    'ENOTFOUND',
+    'PROTOCOL_CONNECTION_LOST',
+    'ER_CON_COUNT_ERROR'
+];
+
+// Crea la base de datos si no existe. Necesario en un MySQL/MariaDB recién
+// instalado, donde el pool no puede conectarse todavía porque la BD no existe.
+const ensureDatabase = async () => {
+    const attempts = Number(process.env.DB_INIT_RETRIES) || 6;
+    const delayMs = Number(process.env.DB_INIT_RETRY_DELAY_MS) || 3000;
+    let lastError;
+
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        let connection;
+        try {
+            connection = await new Promise((resolve, reject) => {
+                const conn = mysql.createConnection(baseConnectionOptions);
+                conn.connect((err) => (err ? reject(err) : resolve(conn)));
+            });
+
+            const escapedName = dbName.replace(/`/g, '``');
+            await queryAsync(
+                connection,
+                `CREATE DATABASE IF NOT EXISTS \`${escapedName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+            );
+            return;
+        } catch (err) {
+            if (connection) connection.destroy();
+            lastError = err;
+            const retryable = RETRYABLE_DB_ERRORS.includes(err.code);
+
+            if (!retryable || attempt === attempts) {
+                console.error(`No se pudo crear/verificar la base de datos "${dbName}" (${err.code || 'ERROR'}): ${err.message}`);
+                throw err;
+            }
+
+            console.warn(`MySQL no disponible aún (${err.code}). Reintento ${attempt}/${attempts} en ${delayMs}ms...`);
+            await sleep(delayMs);
+        } finally {
+            if (connection) {
+                await new Promise((resolve) => connection.end(() => resolve()));
+            }
+        }
+    }
+
+    throw lastError;
+};
+
+// Algunos proveedores (por ejemplo TiDB Cloud) no permiten crear bases de
+// datos con el usuario de la aplicación, pero sí usarlas: en ese caso se
+// continúa con la base existente en lugar de abortar el arranque.
+const IGNORABLE_SETUP_ERRORS = [
+    'ER_DBACCESS_DENIED_ERROR',
+    'ER_ACCESS_DENIED_ERROR',
+    'ER_SPECIFIC_ACCESS_DENIED_ERROR'
+];
+
 const initializeDatabase = async () => {
+    try {
+        await ensureDatabase();
+    } catch (err) {
+        if (!IGNORABLE_SETUP_ERRORS.includes(err.code || '')) throw err;
+        console.warn(`No se pudo crear/verificar la base "${dbName}" (${err.code || 'ERROR'}). Se usará la base existente.`);
+    }
+
     const connection = await getConnectionAsync();
     try {
         const sqlScript = fs.readFileSync(path.join(__dirname, '../db/Db.sql')).toString();
 
-        await queryAsync(connection, 'SET FOREIGN_KEY_CHECKS = 0');
+        const toggleForeignKeyChecks = async (value) => {
+            try {
+                await queryAsync(connection, `SET FOREIGN_KEY_CHECKS = ${value}`);
+            } catch (err) {
+                // TiDB acepta el esquema pero no aplica claves foráneas.
+                console.warn(`SET FOREIGN_KEY_CHECKS = ${value} no soportado (${err.code || err.message}).`);
+            }
+        };
 
-        await runScript(connection, sqlScript, ['ER_DUP_KEYNAME']);
-        await queryAsync(connection, 'SET FOREIGN_KEY_CHECKS = 1');
-        console.log('DATABASE CONNECTED! Tablas verificadas/creadas.');
+        await toggleForeignKeyChecks(0);
+        try {
+            await runScript(connection, sqlScript, ['ER_DUP_KEYNAME', 'ER_DUP_ENTRY', 'ER_FK_DUP_KEY']);
+        } finally {
+            await toggleForeignKeyChecks(1);
+        }
+
+        const tables = await queryAsync(connection, 'SHOW TABLES');
+        console.log(`DATABASE CONNECTED! ${tables.length} tablas verificadas/creadas en "${dbName}".`);
     } catch (err) {
         console.error('Error ejecutando Db.sql:', err);
         throw err;
@@ -180,4 +302,4 @@ const ensureAdminUser = async () => {
     }
 };
 
-module.exports = { pool, initializeDatabase, runMigrations, ensureAdminUser, getConnectionAsync, queryAsync };
+module.exports = { pool, dbName, initializeDatabase, ensureDatabase, runMigrations, ensureAdminUser, getConnectionAsync, queryAsync };

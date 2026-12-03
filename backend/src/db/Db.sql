@@ -210,10 +210,6 @@ CREATE TABLE IF NOT EXISTS token_revocations(
   INDEX idx_token_revocations_expires_at (expires_at)
 );
 
-/* Corte global de sesiones por usuario: al restablecer la contraseña se guarda
-   aquí el instante (epoch) a partir del cual los JWT emitidos dejan de servir.
-   Los tokens emitidos DESPUÉS del corte (nuevo login) siguen siendo válidos.
-   (Comentario en bloque: Config.js descarta líneas que empiezan por "--".) */
 CREATE TABLE IF NOT EXISTS user_session_revocations(
   user_id BIGINT PRIMARY KEY,
   revoked_at_epoch BIGINT NOT NULL,
