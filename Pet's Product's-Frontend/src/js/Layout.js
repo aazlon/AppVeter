@@ -6,12 +6,12 @@ import { initNavToggle } from './navToggle.js';
 import { escapeHtml, escapeAttr, safeUrl } from './security.js';
 
 const ACTIVE_MAP = {
-    'userscreen.html': 'btn-dashboard',
-    'novedad.html': 'btn-novedades',
-    'about.html': 'btn-acerca',
-    'registerrecep.html': 'btn-register-recep',
-    'registerveter.html': 'btn-register-veter',
-    'registerclient.html': 'btn-register-client'
+    'userscreen': 'btn-dashboard',
+    'novedad': 'btn-novedades',
+    'about': 'btn-acerca',
+    'registerrecep': 'btn-register-recep',
+    'registerveter': 'btn-register-veter',
+    'registerclient': 'btn-register-client'
 };
 
 const FOOTER_HTML = `
@@ -76,7 +76,9 @@ function watchBellPlacement() {
 }
 
 function getActiveId() {
-    const file = (window.location.pathname.split('/').pop() || '').toLowerCase();
+    const file = (window.location.pathname.split('/').pop() || '')
+        .toLowerCase()
+        .replace(/\.html$/, '');
     return ACTIVE_MAP[file] || null;
 }
 
