@@ -32,6 +32,9 @@ services:
       PORT: 3000
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
       NODE_ENV: production
+      # El contenedor publica el puerto directamente (sin proxy delante):
+      # confiar en X-Forwarded-For permitiría falsear la IP y saltarse el rate limit.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:8080}
     ports:
       - "3000:3000"

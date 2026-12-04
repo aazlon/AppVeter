@@ -11,7 +11,7 @@
    image VARCHAR(255) NULL,
    password VARCHAR(90) NOT NULL,
    direccion TEXT NULL,
-   reset_code VARCHAR(8) NULL,
+   reset_code VARCHAR(128) NULL,
    reset_code_expires DATETIME NULL,
    reset_code_attempts INT NOT NULL DEFAULT 0,
    created_at DATETIME NOT NULL,

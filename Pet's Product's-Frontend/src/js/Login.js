@@ -57,11 +57,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const result = await response.json();
 
             if (result.success) {
-                const { session_token, ...safeUser } = result.data || {};
-                localStorage.setItem('user', JSON.stringify(safeUser));
-                if (session_token) {
-                    sessionStorage.setItem('session_token', session_token);
-                }
+                // La sesión queda en la cookie httpOnly del backend: el token
+                // ya no se expone al JavaScript de la página.
+                localStorage.setItem('user', JSON.stringify(result.data || {}));
                 window.location.href = './UserScreen.html';
             } else {
                 errorMessage.textContent = result.message || 'Error al iniciar sesión';

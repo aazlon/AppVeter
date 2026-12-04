@@ -120,9 +120,11 @@ User.invalidateResetCode = (email, result) => {
     });
 };
 
-User.findByResetCode = (email, code, result) => {
-    const sql = "SELECT id, email, reset_code, reset_code_expires, reset_code_attempts FROM users WHERE email = ? AND reset_code = ?";
-    pool.query(sql, [email, code], (err, res) => {
+// El código se guarda hasheado, así que se busca por email y la comparación
+// (en tiempo constante) se hace en el controlador.
+User.findByEmailWithReset = (email, result) => {
+    const sql = "SELECT id, email, reset_code, reset_code_expires, reset_code_attempts FROM users WHERE email = ?";
+    pool.query(sql, [email], (err, res) => {
         if (err) result(err, null);
         else result(null, res.length > 0 ? res[0] : null);
     });

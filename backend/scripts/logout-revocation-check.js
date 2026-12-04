@@ -3,6 +3,7 @@ require('dotenv').config();
 const http = require('http');
 const jwt = require('jsonwebtoken');
 const mysql = require('mysql2/promise');
+const { hashResetCode } = require('../src/utils/resetCode');
 
 const argv = process.argv.slice(2);
 const argValue = (name, fallback) => {
@@ -26,7 +27,51 @@ function log(section) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function sign(tag, id = 999999) {
+// Los roles del JWT se revalidan contra la base de datos en cada petición, así
+// que las pruebas necesitan un usuario real (id inventado => 401).
+let checkUserId = null;
+
+function openDb() {
+    return mysql.createConnection({
+        host: process.env.DB_HOST || 'localhost',
+        port: Number(process.env.DB_PORT) || 3306,
+        user: process.env.DB_USER || 'root',
+        password: process.env.DB_PASSWORD || '',
+        database: process.env.DB_NAME || 'pets_products'
+    });
+}
+
+async function ensureCheckUser() {
+    const suffix = Date.now().toString(36);
+    const db = await openDb();
+    try {
+        const [inserted] = await db.query(
+            `INSERT INTO users
+                (username, email, cedula, name, lastname, phone, password, created_at, updated_at)
+             VALUES (?, ?, ?, 'Check', 'Revocacion', ?, 'hash-inicial-no-usado', NOW(), NOW())`,
+            [`check_${suffix}`, `check.${suffix}@example.com`, `C${suffix}`, `07${String(Date.now()).slice(-8)}`]
+        );
+        checkUserId = inserted.insertId;
+        await db.query(
+            'INSERT INTO user_has_roles (id_user, id_rol, created_at, updated_at) VALUES (?, 3, NOW(), NOW())',
+            [checkUserId]
+        );
+    } finally {
+        await db.end().catch(() => {});
+    }
+}
+
+async function removeCheckUser() {
+    if (!checkUserId) return;
+    const db = await openDb();
+    try {
+        await db.query('DELETE FROM users WHERE id = ?', [checkUserId]);
+    } finally {
+        await db.end().catch(() => {});
+    }
+}
+
+function sign(tag, id = checkUserId || 999999) {
     if (!process.env.JWT_SECRET) {
         console.error('Falta JWT_SECRET en el entorno (.env).');
         process.exit(1);
@@ -50,7 +95,19 @@ async function call(path, { method = 'GET', headers = {}, body } = {}) {
     } catch (_) {
         payload = null;
     }
-    return { status: response.status, payload };
+    const setCookie = typeof response.headers.getSetCookie === 'function'
+        ? response.headers.getSetCookie()
+        : [response.headers.get('set-cookie')].filter(Boolean);
+    return { status: response.status, payload, setCookie };
+}
+
+// El login ya no devuelve el JWT en el body: solo en la cookie httpOnly.
+function sessionTokenFrom(setCookie) {
+    for (const entry of setCookie || []) {
+        const match = /(?:^|[,\s])session_token=([^;]+)/.exec(entry);
+        if (match) return decodeURIComponent(match[1]);
+    }
+    return null;
 }
 
 
@@ -180,7 +237,7 @@ async function testPasswordResetRevokesAll() {
                 (username, email, cedula, name, lastname, phone, password,
                  reset_code, reset_code_expires, reset_code_attempts, created_at, updated_at)
              VALUES (?, ?, ?, 'Revocacion', 'Prueba', ?, 'hash-inicial-no-usado', ?, ?, 0, NOW(), NOW())`,
-            [username, email, cedula, phone, RESET_CODE, new Date(Date.now() + 10 * 60 * 1000)]
+            [username, email, cedula, phone, hashResetCode(RESET_CODE), new Date(Date.now() + 10 * 60 * 1000)]
         );
         userId = inserted.insertId;
 
@@ -215,12 +272,12 @@ async function testPasswordResetRevokesAll() {
         });
         report('Login con la contraseña nueva (200)', login.status === 200, `HTTP ${login.status}`);
 
-        const newToken = login.payload && login.payload.data && login.payload.data.session_token;
+        const newToken = sessionTokenFrom(login.setCookie);
         if (newToken) {
-            const fresh = await call(PROTECTED, { headers: { Authorization: `Bearer ${newToken}` } });
+            const fresh = await call(PROTECTED, { headers: { Cookie: `session_token=${newToken}` } });
             report('La nueva sesión tras el reset funciona (200)', fresh.status === 200, `HTTP ${fresh.status}`);
         } else {
-            report('La nueva sesión tras el reset funciona (200)', false, 'no se recibió session_token');
+            report('La nueva sesión tras el reset funciona (200)', false, 'no se recibió la cookie de sesión');
         }
     } finally {
         try {
@@ -237,6 +294,14 @@ async function main() {
     console.log(`API: ${BASE}`);
 
     try {
+        await ensureCheckUser();
+    } catch (error) {
+        console.error(`\nNo se pudo crear el usuario de prueba en MySQL (${error.code || error.message}).`);
+        console.error('Las secciones 1-4 usan un usuario real porque los roles se revalidan contra la base de datos.');
+        process.exitCode = 1;
+    }
+
+    try {
         await testBearerRevocation();
         await testOtherSessionsSurvive();
         await testForgedToken();
@@ -249,6 +314,8 @@ async function main() {
         }
         process.exitCode = 1;
     }
+
+    await removeCheckUser().catch(() => {});
 
     try {
         await testPasswordResetRevokesAll();

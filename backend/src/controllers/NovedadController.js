@@ -27,7 +27,7 @@ module.exports = {
         });
     },
 
-    createWithImage(req, res) {
+    async createWithImage(req, res) {
         try {
             const data = {
                 descripcion: req.body.descripcion,
@@ -43,7 +43,7 @@ module.exports = {
             }
 
             if (req.files && req.files.length > 0) {
-                data.image = imageToDataUrl(req.files[0]);
+                data.image = await imageToDataUrl(req.files[0]);
             }
 
             Novedad.create(data, (err, result) => {
@@ -54,6 +54,9 @@ module.exports = {
                 return res.status(201).json({ success: true, message: 'Novedad creada correctamente', data: result });
             });
         } catch (error) {
+            if (error && error.status === 400) {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             logger.error({ err: error }, 'Error general creando novedad');
             return res.status(500).json({ success: false, message: 'Error general creando novedad' });
         }
@@ -111,7 +114,7 @@ module.exports = {
         });
     },
 
-    updateWithImage(req, res) {
+    async updateWithImage(req, res) {
         try {
             const { id } = req.params;
             const data = {
@@ -124,7 +127,7 @@ module.exports = {
             }
 
             if (req.files && req.files.length > 0) {
-                data.image = imageToDataUrl(req.files[0]);
+                data.image = await imageToDataUrl(req.files[0]);
             }
 
             Novedad.update(id, data, (err, result) => {
@@ -138,6 +141,9 @@ module.exports = {
                 return res.status(200).json({ success: true, message: 'Novedad actualizada correctamente', data: result });
             });
         } catch (error) {
+            if (error && error.status === 400) {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             logger.error({ err: error }, 'Error general actualizando novedad');
             return res.status(500).json({ success: false, message: 'Error general actualizando novedad' });
         }

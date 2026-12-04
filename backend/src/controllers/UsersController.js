@@ -1,7 +1,6 @@
 const User = require('../models/User');
 const Rol = require('../models/Rol');
 const jwt = require('jsonwebtoken');
-const crypto = require('crypto');
 const Keys = require('../config/Keys');
 const bcrypt = require('bcrypt');
 const { pool } = require('../config/Config');
@@ -11,19 +10,96 @@ const { parsePagination, buildPagination } = require('../utils/pagination');
 const { imageToDataUrl } = require('../middleware/upload');
 const { hasRole, extractTokens } = require('../middleware/auth');
 const { revokeToken, revokeAllForUser } = require('../utils/tokenRevocation');
+const {
+    MAX_RESET_ATTEMPTS,
+    generateResetCode,
+    hashResetCode,
+    safeEqualHex,
+    resetCodeMatches,
+    resetCodeExpiry
+} = require('../utils/resetCode');
 const logger = require('../utils/logger');
-
-const MAX_RESET_ATTEMPTS = 5;
-
 
 const RESET_TOKEN_EXPIRES_IN = process.env.RESET_TOKEN_EXPIRES_IN || '15m';
 
-function signResetToken(email, code) {
+// El token de restablecimiento no lleva el código en claro (cualquiera que lo
+// intercepte lo leería): lleva su HMAC, que solo sirve para compararlo contra
+// el hash guardado en la base de datos.
+function signResetToken(email, codeHash) {
     return jwt.sign(
-        { purpose: 'password-reset', email, code },
+        { purpose: 'password-reset', email, codeHash },
         Keys.secretOrKey,
         { expiresIn: RESET_TOKEN_EXPIRES_IN }
     );
+}
+
+const RESET_ERROR_MESSAGES = {
+    missing: 'Código inválido',
+    invalid: 'Código inválido',
+    expired: 'El código ha expirado. Solicita uno nuevo.',
+    attempts: 'Demasiados intentos. Solicita un código nuevo.'
+};
+
+const RESET_TOKEN_ERROR_MESSAGES = {
+    missing: 'El código de restablecimiento ya no es válido. Solicita uno nuevo.',
+    invalid: 'El código de restablecimiento ya no es válido. Solicita uno nuevo.',
+    expired: 'El tiempo para completar el restablecimiento expiró. Solicita un código nuevo.',
+    attempts: 'Demasiados intentos de verificación. Solicita un código nuevo.'
+};
+
+function findResetUser(email) {
+    return new Promise((resolve, reject) => {
+        User.findByEmailWithReset(email, (err, user) => (err ? reject(err) : resolve(user)));
+    });
+}
+
+function incrementResetAttempts(email) {
+    return new Promise((resolve, reject) => {
+        User.incrementResetAttempts(email, (err) => (err ? reject(err) : resolve()));
+    });
+}
+
+function invalidateResetCode(email) {
+    return new Promise((resolve, reject) => {
+        User.invalidateResetCode(email, (err) => (err ? reject(err) : resolve()));
+    });
+}
+
+// Valida un código aplicando primero el contador de intentos y la expiración y
+// solo después comparando el código. Así la rama del resetToken tampoco puede
+// saltarse ninguna de las dos comprobaciones.
+// `submitted` es { code } (lo que escribió el usuario) o { codeHash } (del JWT).
+async function checkResetCode(email, submitted) {
+    const user = await findResetUser(email);
+    if (!user || !user.reset_code) {
+        return { ok: false, reason: 'missing' };
+    }
+
+    if (Number(user.reset_code_attempts || 0) >= MAX_RESET_ATTEMPTS) {
+        await invalidateResetCode(email);
+        return { ok: false, reason: 'attempts' };
+    }
+
+    if (!user.reset_code_expires || Date.now() > new Date(user.reset_code_expires).getTime()) {
+        await invalidateResetCode(email);
+        return { ok: false, reason: 'expired' };
+    }
+
+    const matches = submitted && typeof submitted.codeHash === 'string'
+        ? safeEqualHex(submitted.codeHash, String(user.reset_code))
+        : resetCodeMatches(submitted ? submitted.code : '', user.reset_code);
+
+    if (!matches) {
+        const attempts = Number(user.reset_code_attempts || 0) + 1;
+        await incrementResetAttempts(email);
+        if (attempts >= MAX_RESET_ATTEMPTS) {
+            await invalidateResetCode(email);
+            return { ok: false, reason: 'attempts' };
+        }
+        return { ok: false, reason: 'invalid' };
+    }
+
+    return { ok: true, user };
 }
 
 function validatePasswordStrength(password) {
@@ -50,10 +126,14 @@ function cookieMaxAgeMs() {
 }
 
 function sessionCookieOptions() {
+    const isProduction = process.env.NODE_ENV === 'production';
     return {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
+        secure: isProduction,
+        // El frontend (Vercel) y la API están en sitios distintos, así que la
+        // cookie de sesión solo viaja en peticiones cruzadas con
+        // SameSite=None (que exige Secure).
+        sameSite: isProduction ? 'none' : 'lax',
         path: '/',
         maxAge: cookieMaxAgeMs()
     };
@@ -157,7 +237,7 @@ module.exports = {
 
             const user = JSON.parse(req.body.user);
             if (req.files && req.files.length > 0) {
-                user.image = imageToDataUrl(req.files[0]);
+                user.image = await imageToDataUrl(req.files[0]);
             }
 
             User.update(id, user, (err) => {
@@ -168,6 +248,9 @@ module.exports = {
                 return res.status(200).json({ success: true, message: 'Perfil actualizado correctamente', data: user });
             });
         } catch (error) {
+            if (error && error.status === 400) {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             logger.error({ err: error }, 'Error general actualizando perfil');
             return res.status(500).json({ success: false, message: 'Error general actualizando perfil' });
         }
@@ -206,7 +289,7 @@ module.exports = {
             }
 
             if (req.files && req.files.length > 0) {
-                user.image = imageToDataUrl(req.files[0]);
+                user.image = await imageToDataUrl(req.files[0]);
             }
 
             const userId = await createUserWithRole(user, 3);
@@ -221,6 +304,9 @@ module.exports = {
                 data: user
             });
         } catch (error) {
+            if (error && error.status === 400) {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             const dupError = handleDuplicateError(error);
             if (dupError) {
                 return res.status(400).json({ success: false, field: dupError.field, message: dupError.message });
@@ -270,10 +356,18 @@ module.exports = {
                 return res.status(200).json(genericResponse);
             }
 
-            const code = crypto.randomInt(10000000, 100000000).toString();
-            const expires = new Date(Date.now() + 5 * 60 * 1000);
+            const code = generateResetCode();
+            const expires = resetCodeExpiry();
 
-            User.saveResetCode(email, code, expires, (errSave) => {
+            let codeHash;
+            try {
+                codeHash = hashResetCode(code);
+            } catch (hashError) {
+                logger.error({ err: hashError }, 'No se pudo hashear el código de recuperación');
+                return res.status(500).json({ success: false, message: 'Error al procesar la solicitud' });
+            }
+
+            User.saveResetCode(email, codeHash, expires, (errSave) => {
                 if (errSave) {
                     logger.error({ err: errSave }, 'Error guardando código de recuperación');
                     return res.status(500).json({ success: false, message: 'Error al procesar la solicitud' });
@@ -292,48 +386,36 @@ module.exports = {
         });
     },
 
-    verifyResetCode(req, res) {
+    async verifyResetCode(req, res) {
         const { email, code } = req.body;
 
         if (!email || !code) {
             return res.status(400).json({ success: false, message: 'El correo y el código son requeridos' });
         }
 
-        User.findByResetCode(email, String(code), (err, user) => {
-            if (err) {
-                logger.error({ err }, 'Error al verificar el código');
-                return res.status(500).json({ success: false, message: 'Error al verificar el código' });
-            }
-            if (!user) {
-
-                User.incrementResetAttempts(email, (incErr) => {
-                    if (incErr) {
-                        logger.error({ err: incErr }, 'Error actualizando intentos de código');
-                    }
-                    return res.status(400).json({ success: false, message: 'Código inválido' });
+        try {
+            const result = await checkResetCode(email, { code: String(code) });
+            if (!result.ok) {
+                return res.status(400).json({
+                    success: false,
+                    message: RESET_ERROR_MESSAGES[result.reason] || 'Código inválido'
                 });
-                return;
-            }
-            if (new Date() > new Date(user.reset_code_expires)) {
-                User.invalidateResetCode(email, () => {});
-                return res.status(400).json({ success: false, message: 'El código ha expirado. Solicita uno nuevo.' });
-            }
-            if (Number(user.reset_code_attempts || 0) >= MAX_RESET_ATTEMPTS) {
-                User.invalidateResetCode(email, () => {});
-                return res.status(400).json({ success: false, message: 'Demasiados intentos. Solicita un código nuevo.' });
             }
 
-
-            const resetToken = signResetToken(email, String(code));
+            // Se firma el hash del código, nunca el código en claro.
+            const resetToken = signResetToken(email, String(result.user.reset_code));
             return res.status(200).json({
                 success: true,
                 message: 'Código verificado correctamente',
                 resetToken
             });
-        });
+        } catch (error) {
+            logger.error({ err: error }, 'Error al verificar el código');
+            return res.status(500).json({ success: false, message: 'Error al verificar el código' });
+        }
     },
 
-    resetPassword(req, res) {
+    async resetPassword(req, res) {
         const { email, code, password, resetToken } = req.body;
 
         if (!email || !password || (!code && !resetToken)) {
@@ -372,6 +454,14 @@ module.exports = {
         };
 
 
+        const fail = (reason, usingToken) => {
+            const messages = usingToken ? RESET_TOKEN_ERROR_MESSAGES : RESET_ERROR_MESSAGES;
+            const body = { success: false, message: messages[reason] || 'Código inválido' };
+            if (usingToken) body.resetTokenExpired = true;
+            return res.status(400).json(body);
+        };
+
+        let submitted;
         if (resetToken) {
             let payload;
             try {
@@ -384,7 +474,7 @@ module.exports = {
                 });
             }
 
-            if (!payload || payload.purpose !== 'password-reset' || payload.email !== email || !payload.code) {
+            if (!payload || payload.purpose !== 'password-reset' || payload.email !== email || !payload.codeHash) {
                 return res.status(400).json({
                     success: false,
                     resetTokenExpired: true,
@@ -392,49 +482,23 @@ module.exports = {
                 });
             }
 
-
-            return User.findByResetCode(email, String(payload.code), (err, user) => {
-                if (err) {
-                    logger.error({ err }, 'Error al verificar el código');
-                    return res.status(500).json({ success: false, message: 'Error al verificar el código' });
-                }
-                if (!user) {
-                    return res.status(400).json({
-                        success: false,
-                        message: 'El código de restablecimiento ya no es válido. Solicita uno nuevo.'
-                    });
-                }
-                return finishReset(user);
-            });
+            submitted = { codeHash: String(payload.codeHash) };
+        } else {
+            submitted = { code: String(code) };
         }
 
-
-        User.findByResetCode(email, String(code), async (err, user) => {
-            if (err) {
-                logger.error({ err }, 'Error al verificar el código');
-                return res.status(500).json({ success: false, message: 'Error al verificar el código' });
+        try {
+            // La misma validación para las dos ramas: contador de intentos,
+            // expiración real del código en base de datos y comparación del hash.
+            const result = await checkResetCode(email, submitted);
+            if (!result.ok) {
+                return fail(result.reason, Boolean(resetToken));
             }
-            if (!user) {
-
-                User.incrementResetAttempts(email, (incErr) => {
-                    if (incErr) {
-                        logger.error({ err: incErr }, 'Error actualizando intentos de código');
-                    }
-                    return res.status(400).json({ success: false, message: 'Código inválido' });
-                });
-                return;
-            }
-            if (new Date() > new Date(user.reset_code_expires)) {
-                User.invalidateResetCode(email, () => {});
-                return res.status(400).json({ success: false, message: 'El código ha expirado. Solicita uno nuevo.' });
-            }
-            if (Number(user.reset_code_attempts || 0) >= MAX_RESET_ATTEMPTS) {
-                User.invalidateResetCode(email, () => {});
-                return res.status(400).json({ success: false, message: 'Demasiados intentos. Solicita un código nuevo.' });
-            }
-
-            return finishReset(user);
-        });
+            return finishReset(result.user);
+        } catch (error) {
+            logger.error({ err: error }, 'Error al verificar el código de restablecimiento');
+            return res.status(500).json({ success: false, message: 'Error al verificar el código' });
+        }
     },
 
     async registerReceptionist(req, res) {
@@ -445,7 +509,7 @@ module.exports = {
                 return res.status(400).json({ success: false, message: validationError });
             }
             if (req.files && req.files.length > 0) {
-                user.image = imageToDataUrl(req.files[0]);
+                user.image = await imageToDataUrl(req.files[0]);
             }
 
             const userId = await createUserWithRole(user, 2);
@@ -453,6 +517,9 @@ module.exports = {
             delete user.password;
             return res.status(201).json({ success: true, message: 'Recepcionista registrado correctamente', data: user });
         } catch (error) {
+            if (error && error.status === 400) {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             const dupError = handleDuplicateError(error);
             if (dupError) {
                 return res.status(400).json({ success: false, field: dupError.field, message: dupError.message });
@@ -470,7 +537,7 @@ module.exports = {
                 return res.status(400).json({ success: false, message: validationError });
             }
             if (req.files && req.files.length > 0) {
-                user.image = imageToDataUrl(req.files[0]);
+                user.image = await imageToDataUrl(req.files[0]);
             }
 
             const userId = await createUserWithRole(user, 4);
@@ -478,6 +545,9 @@ module.exports = {
             delete user.password;
             return res.status(201).json({ success: true, message: 'Veterinario registrado correctamente', data: user });
         } catch (error) {
+            if (error && error.status === 400) {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             const dupError = handleDuplicateError(error);
             if (dupError) {
                 return res.status(400).json({ success: false, field: dupError.field, message: dupError.message });
@@ -568,13 +638,12 @@ module.exports = {
                     roles: myUser.roles
                 };
 
+                // El JWT viaja solo en la cookie httpOnly: nunca en el body,
+                // para que un XSS no pueda leerlo desde sessionStorage.
                 return res.status(200).json({
                     success: true,
                     message: 'El usuario se autenticó correctamente',
-                    data: {
-                        ...data,
-                        session_token: token
-                    }
+                    data
                 });
             } catch (error) {
                 logger.error({ err: error }, 'Error procesando la autenticación');

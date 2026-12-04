@@ -3,6 +3,17 @@ const fs = require('fs');
 const path = require('path');
 
 const dbName = process.env.DB_NAME || 'pets_products';
+const isProductionEnv = process.env.NODE_ENV === 'production';
+const dbSslEnabled = String(process.env.DB_SSL).toLowerCase() === 'true';
+// En producción el certificado del servidor MySQL se verifica por defecto.
+// DB_SSL_STRICT=false solo para servidores con certificado propio no confiable.
+const dbSslStrict = process.env.DB_SSL_STRICT === undefined
+    ? isProductionEnv
+    : String(process.env.DB_SSL_STRICT).toLowerCase() === 'true';
+
+if (dbSslEnabled && !dbSslStrict && isProductionEnv) {
+    console.warn('DB_SSL_STRICT=false en producción: no se verifica el certificado del servidor MySQL.');
+}
 
 const baseConnectionOptions = {
     host: process.env.DB_HOST || 'localhost',
@@ -11,9 +22,7 @@ const baseConnectionOptions = {
     password: process.env.DB_PASSWORD || '',
     connectTimeout: 60000,
 
-    ...(String(process.env.DB_SSL).toLowerCase() === 'true'
-        ? { ssl: { rejectUnauthorized: process.env.DB_SSL_STRICT === 'true' } }
-        : {})
+    ...(dbSslEnabled ? { ssl: { rejectUnauthorized: dbSslStrict } } : {})
 };
 
 const pool = mysql.createPool({
@@ -228,10 +237,13 @@ const MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN cedula VARCHAR(90) NULL UNIQUE",
     "ALTER TABLE users ADD COLUMN username VARCHAR(90) NULL UNIQUE",
     "ALTER TABLE users ADD COLUMN direccion TEXT NULL",
-    "ALTER TABLE users ADD COLUMN reset_code VARCHAR(8) NULL",
+    "ALTER TABLE users ADD COLUMN reset_code VARCHAR(128) NULL",
     "ALTER TABLE users ADD COLUMN reset_code_expires DATETIME NULL",
     "ALTER TABLE users ADD COLUMN reset_code_attempts INT NOT NULL DEFAULT 0",
-    "ALTER TABLE users MODIFY COLUMN reset_code VARCHAR(8) NULL",
+    // El código se guarda como HMAC-SHA256 (64 caracteres hex).
+    "ALTER TABLE users MODIFY COLUMN reset_code VARCHAR(128) NULL",
+    // Limpia códigos heredados guardados en claro por versiones anteriores.
+    "UPDATE users SET reset_code = NULL, reset_code_expires = NULL, reset_code_attempts = 0 WHERE reset_code IS NOT NULL AND CHAR_LENGTH(reset_code) < 64",
     "ALTER TABLE mascotas ADD COLUMN doctor_nombre VARCHAR(255) NULL",
     "UPDATE mascotas m INNER JOIN doctors d ON m.doctor_id = d.id SET m.doctor_nombre = d.nombre",
     "ALTER TABLE mascotas DROP FOREIGN KEY mascotas_ibfk_2",

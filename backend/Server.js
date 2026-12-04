@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const helmet = require('helmet');
@@ -23,8 +24,16 @@ const app = express();
 const port = Number(process.env.PORT) || 3000;
 
 
-const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS);
-const trustProxy = Number.isInteger(trustProxyHops) && trustProxyHops > 0 ? trustProxyHops : false;
+// En producción se asume un proxy delante (Render, Heroku, nginx). Con
+// trust proxy apagado, req.ip sería siempre la IP del proxy y el rate limit
+// acabaría compartido por todos los usuarios. TRUST_PROXY_HOPS=0 lo desactiva
+// para despliegues que expongan el puerto directamente.
+const rawTrustProxyHops = String(process.env.TRUST_PROXY_HOPS ?? '').trim();
+const parsedTrustProxyHops = Number(rawTrustProxyHops);
+const isProductionEnv = process.env.NODE_ENV === 'production';
+const trustProxy = rawTrustProxyHops !== '' && Number.isInteger(parsedTrustProxyHops) && parsedTrustProxyHops >= 0
+    ? parsedTrustProxyHops
+    : (isProductionEnv ? 1 : false);
 app.set('trust proxy', trustProxy);
 
 const corsOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://localhost:8080,http://localhost:5500')
@@ -32,7 +41,7 @@ const corsOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://l
     .map((s) => s.trim())
     .filter(Boolean);
 const allowAllOrigins = corsOrigins.includes('*');
-const isProduction = process.env.NODE_ENV === 'production';
+const isProduction = isProductionEnv;
 
 function isAllowedOrigin(origin) {
     if (!origin) return true;
@@ -183,8 +192,13 @@ const loginAccountLimiter = rateLimit({
         const body = req.body || {};
         const identifier = String(body.username_or_email || body.email || '').trim().toLowerCase();
         const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
-        if (!identifier) return `login_ip_${ipKeyGenerator(ip)}`;
-        return `login_user_${identifier}`;
+        const ipKey = ipKeyGenerator(ip);
+        if (!identifier) return `login_ip_${ipKey}`;
+        // Se cuenta por identificador + IP: así nadie puede agotar el cupo de
+        // otra cuenta ajena y dejarla bloqueada (lockout DoS). El identificador
+        // se hashea para no guardarlo en claro y no exceder el tamaño de bucket.
+        const identifierHash = crypto.createHash('sha256').update(identifier).digest('hex').slice(0, 32);
+        return `login_${ipKey}_${identifierHash}`;
     },
     message: { success: false, message: 'Demasiados intentos de inicio de sesión. Intenta de nuevo más tarde.' },
     handler: rateLimitHandler

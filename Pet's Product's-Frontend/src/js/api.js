@@ -23,22 +23,8 @@ export function getSession() {
     }
 }
 
-export function getToken() {
-    try {
-        const stored = sessionStorage.getItem('session_token');
-        if (stored) return String(stored).replace(/^(JWT|Bearer)\s+/i, '');
-    } catch (_) { /* ignore */ }
-    const user = getSession();
-    if (!user || !user.session_token) return null;
-    return String(user.session_token).replace(/^(JWT|Bearer)\s+/i, '');
-}
-
 export function buildHeaders(options = {}) {
     const headers = new Headers(options.headers || {});
-    const token = getToken();
-    if (token) {
-        headers.set('Authorization', `Bearer ${token}`);
-    }
     const isFormData = options.body instanceof FormData;
     if (options.body && !isFormData && !headers.has('Content-Type')) {
         headers.set('Content-Type', 'application/json');
@@ -145,16 +131,14 @@ async function handleExpiredSession(res) {
     window.dispatchEvent(new Event('app:session-cleared'));
 
     try {
-        const token = getToken();
         await fetch(`${API_BASE}/users/logout`, {
             method: 'POST',
-            credentials: 'include',
-            ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {})
+            credentials: 'include'
         });
     } catch (_) { /* ignore */ }
 
     localStorage.removeItem('user');
-    try { sessionStorage.removeItem('session_token'); } catch (_) { /* ignore */ }
+    try { sessionStorage.removeItem('session_token'); } catch (_) { /* limpia restos de versiones anteriores */ }
     window.location.href = './Login.html';
 }
 
@@ -201,16 +185,14 @@ export async function logoutRequest() {
         window.dispatchEvent(new Event('app:session-cleared'));
     }
 
-    const token = getToken();
     try {
         await fetch(`${API_BASE}/users/logout`, {
             method: 'POST',
-            credentials: 'include',
-            ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {})
+            credentials: 'include'
         });
     } catch (_) { /* ignore */ }
     localStorage.removeItem('user');
-    try { sessionStorage.removeItem('session_token'); } catch (_) { /* ignore */ }
+    try { sessionStorage.removeItem('session_token'); } catch (_) { /* limpia restos de versiones anteriores */ }
 }
 
 export function apiUrl(base, params = {}) {

@@ -6,9 +6,17 @@ window.__APP_CONFIG__ = {
         const hosts = ['localhost', '127.0.0.1', '[::1]'];
         const isLocal = typeof location !== 'undefined' &&
             (hosts.includes(location.hostname) || location.protocol === 'file:');
-        return isLocal
-            ? 'http://localhost:3000/api'
-            : 'https://pets-products-backend.onrender.com/api';
+        if (!isLocal) return 'https://pets-products-backend.onrender.com/api';
+
+        // El API local debe usar el mismo host que la página. La cookie de
+        // sesión (httpOnly) se emite para el host del API y SameSite considera
+        // `localhost` y `127.0.0.1` sitios distintos: si la página se sirve en
+        // 127.0.0.1 y el API en localhost, la cookie no viaja, la primera
+        // petición autenticada responde 401 y el frontend cierra la sesión
+        // sola justo después de iniciarla.
+        const host = (typeof location !== 'undefined' && location.hostname) || 'localhost';
+        const apiHost = host.startsWith('[') || !host.includes(':') ? host : `[${host}]`;
+        return `http://${apiHost}:3000/api`;
     })(),
 
 
